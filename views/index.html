@@ -102,19 +102,43 @@
     <table id="tabelaRep">
         <thead>
             <tr>
-                <th class="col-simples">Processo</th>
-                <th class="col-simples">IP</th>
-                <th class="col-detalhe">Vara</th>
-                <th class="col-detalhe">Peticionante</th>
-                <th class="col-detalhe">Crime</th>
-                <th class="col-detalhe">Cidade</th>
-                <th class="col-detalhe">Pedidos</th>
-                <th class="col-detalhe">Alvos (Total)</th>
-                <th class="col-simples col-obs">Observações</th>
-                <th class="col-detalhe">Envio</th>
-                <th class="col-detalhe">Ult. Verificação</th>
-                <th class="col-simples">Situação</th>
-                <th class="col-simples">Ações</th>
+                <th class="col-simples col-processo sortable" data-sort="numero_processo" tabindex="0" aria-sort="none" title="Ordenar por Processo">
+                    <span class="th-content"><span>Processo</span><span class="sort-icon" aria-hidden="true"></span></span>
+                </th>
+                <th class="col-simples col-ip sortable" data-sort="numero_ip" tabindex="0" aria-sort="none" title="Ordenar por IP">
+                    <span class="th-content"><span>IP</span><span class="sort-icon" aria-hidden="true"></span></span>
+                </th>
+                <th class="col-detalhe col-vara sortable" data-sort="vara" tabindex="0" aria-sort="none" title="Ordenar por Vara">
+                    <span class="th-content"><span>Vara</span><span class="sort-icon" aria-hidden="true"></span></span>
+                </th>
+                <th class="col-detalhe col-peticionante sortable" data-sort="peticionante" tabindex="0" aria-sort="none" title="Ordenar por Peticionante">
+                    <span class="th-content"><span>Peticionante</span><span class="sort-icon" aria-hidden="true"></span></span>
+                </th>
+                <th class="col-detalhe col-crime sortable" data-sort="crime" tabindex="0" aria-sort="none" title="Ordenar por Crime">
+                    <span class="th-content"><span>Crime</span><span class="sort-icon" aria-hidden="true"></span></span>
+                </th>
+                <th class="col-detalhe col-cidade sortable" data-sort="cidade" tabindex="0" aria-sort="none" title="Ordenar por Cidade">
+                    <span class="th-content"><span>Cidade</span><span class="sort-icon" aria-hidden="true"></span></span>
+                </th>
+                <th class="col-detalhe col-pedidos sortable" data-sort="pedidos_nomes" tabindex="0" aria-sort="none" title="Ordenar por Pedidos">
+                    <span class="th-content"><span>Pedidos</span><span class="sort-icon" aria-hidden="true"></span></span>
+                </th>
+                <th class="col-detalhe col-alvos sortable" data-sort="qtd_alvos_total" data-sort-type="number" tabindex="0" aria-sort="none" title="Ordenar por Alvos (Total)">
+                    <span class="th-content"><span>Alvos (Total)</span><span class="sort-icon" aria-hidden="true"></span></span>
+                </th>
+                <th class="col-simples col-obs sortable" data-sort="observacoes" tabindex="0" aria-sort="none" title="Ordenar por Observações">
+                    <span class="th-content"><span>Observações</span><span class="sort-icon" aria-hidden="true"></span></span>
+                </th>
+                <th class="col-detalhe col-data sortable" data-sort="data_envio" data-sort-type="date" tabindex="0" aria-sort="descending" title="Ordenar por Envio">
+                    <span class="th-content"><span>Envio</span><span class="sort-icon" aria-hidden="true"></span></span>
+                </th>
+                <th class="col-detalhe col-data col-verif sortable" data-sort="data_ultima_verificacao" data-sort-type="date" tabindex="0" aria-sort="none" title="Ordenar por Última Verificação">
+                    <span class="th-content"><span>Ult. Verificação</span><span class="sort-icon" aria-hidden="true"></span></span>
+                </th>
+                <th class="col-simples col-situacao sortable" data-sort="status" tabindex="0" aria-sort="none" title="Ordenar por Situação">
+                    <span class="th-content"><span>Situação</span><span class="sort-icon" aria-hidden="true"></span></span>
+                </th>
+                <th class="col-simples col-acoes">Ações</th>
             </tr>
         </thead>
         <tbody id="tbodyRep"></tbody>

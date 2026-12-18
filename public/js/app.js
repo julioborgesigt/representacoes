@@ -1,5 +1,12 @@
 // ── Estado global ────────────────────────────────────────────────────────────
 let dominios = {};
+let representacoesCache = [];
+const ordenacao = {
+    coluna:  'data_envio',
+    tipo:    'date',
+    direcao: 'desc',
+};
+const collatorPtBr = new Intl.Collator('pt-BR', { sensitivity: 'base', numeric: true });
 
 const REGEX_PROCESSO  = /^\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}$/;
 const REGEX_IP        = /^\d{1,10}-\d{5}\/\d{4}$/;
@@ -66,6 +73,7 @@ async function init() {
     await carregarDominios();
     preencherFiltrosAno();
     if (!carregarFiltrosSalvos()) definirFiltrosIniciais();
+    initOrdenacaoTabela();
     await carregarRepresentacoes();
     initMobile();
 
@@ -289,6 +297,102 @@ function atualizarIntervalo() {
     }
 }
 
+// ── Ordenação da tabela ───────────────────────────────────────────────────────
+function initOrdenacaoTabela() {
+    document.querySelectorAll('#tabelaRep thead th.sortable').forEach(th => {
+        const acionar = () => ordenarPor(th.dataset.sort, th.dataset.sortType || 'text');
+        th.addEventListener('click', acionar);
+        th.addEventListener('keydown', e => {
+            if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                acionar();
+            }
+        });
+    });
+    atualizarCabecalhosOrdenacao();
+}
+
+function ordenarPor(coluna, tipo = 'text') {
+    if (ordenacao.coluna === coluna) {
+        ordenacao.direcao = ordenacao.direcao === 'asc' ? 'desc' : 'asc';
+    } else {
+        ordenacao.coluna  = coluna;
+        ordenacao.tipo    = tipo;
+        ordenacao.direcao = tipo === 'date' ? 'desc' : 'asc';
+    }
+    atualizarCabecalhosOrdenacao();
+    renderizarTabela();
+}
+
+function atualizarCabecalhosOrdenacao() {
+    document.querySelectorAll('#tabelaRep thead th.sortable').forEach(th => {
+        const ativo = th.dataset.sort === ordenacao.coluna;
+        th.classList.toggle('sort-asc',  ativo && ordenacao.direcao === 'asc');
+        th.classList.toggle('sort-desc', ativo && ordenacao.direcao === 'desc');
+        th.setAttribute(
+            'aria-sort',
+            ativo ? (ordenacao.direcao === 'asc' ? 'ascending' : 'descending') : 'none'
+        );
+    });
+}
+
+function extrairValorOrdenacao(r, coluna, tipo) {
+    if (coluna === 'pedidos_nomes') {
+        return (r.pedidos_nomes || '').replace(/\|\|/g, ', ').trim();
+    }
+    if (tipo === 'date') {
+        return r[coluna] ? String(r[coluna]).slice(0, 10) : '';
+    }
+    if (tipo === 'number') {
+        return r[coluna] === null || r[coluna] === undefined || r[coluna] === ''
+            ? null
+            : Number(r[coluna]);
+    }
+    return String(r[coluna] ?? '').trim();
+}
+
+function compararRepresentacoes(a, b) {
+    const valA   = extrairValorOrdenacao(a, ordenacao.coluna, ordenacao.tipo);
+    const valB   = extrairValorOrdenacao(b, ordenacao.coluna, ordenacao.tipo);
+    const vazioA = valA === null || valA === '';
+    const vazioB = valB === null || valB === '';
+
+    if (vazioA !== vazioB) return vazioA ? 1 : -1;
+
+    if (!vazioA && !vazioB) {
+        let cmp = 0;
+        if (ordenacao.tipo === 'number') {
+            cmp = valA - valB;
+        } else if (ordenacao.tipo === 'date') {
+            cmp = valA.localeCompare(valB);
+        } else {
+            cmp = collatorPtBr.compare(valA, valB);
+        }
+        if (cmp !== 0) return ordenacao.direcao === 'asc' ? cmp : -cmp;
+    }
+
+    // Desempate determinístico: envio mais recente primeiro, depois ID decrescente
+    const dataA = String(a.data_envio ?? '').slice(0, 10);
+    const dataB = String(b.data_envio ?? '').slice(0, 10);
+    if (dataA !== dataB) return dataB.localeCompare(dataA);
+    return Number(b.id) - Number(a.id);
+}
+
+function renderizarTabela() {
+    const tbody    = document.getElementById('tbodyRep');
+    const msgVazia = document.getElementById('msgVazia');
+    tbody.innerHTML = '';
+
+    if (!representacoesCache.length) {
+        msgVazia.classList.remove('hidden');
+        return;
+    }
+    msgVazia.classList.add('hidden');
+
+    const ordenada = [...representacoesCache].sort(compararRepresentacoes);
+    ordenada.forEach(r => tbody.appendChild(criarLinha(r)));
+}
+
 // ── Tabela ────────────────────────────────────────────────────────────────────
 async function carregarRepresentacoes() {
     const params = new URLSearchParams();
@@ -313,21 +417,11 @@ async function carregarRepresentacoes() {
         .forEach(cb => params.append('crime_id', cb.value));
 
     const resp = await fetch(`/api/representacoes?${params}`);
-    const lista = await resp.json();
-
-    const tbody    = document.getElementById('tbodyRep');
-    const msgVazia = document.getElementById('msgVazia');
-    tbody.innerHTML = '';
+    representacoesCache = await resp.json();
 
     salvarFiltros();
     atualizarBtnLimpar();
-
-    if (!lista.length) {
-        msgVazia.classList.remove('hidden');
-        return;
-    }
-    msgVazia.classList.add('hidden');
-    lista.forEach(r => tbody.appendChild(criarLinha(r)));
+    renderizarTabela();
 }
 
 function criarLinha(r) {
@@ -338,30 +432,30 @@ function criarLinha(r) {
     const nomes  = r.pedidos_nomes ? r.pedidos_nomes.split('||') : [];
     const alvos  = r.pedidos_alvos ? r.pedidos_alvos.split(',')  : [];
     const pedidosHTML = nomes.length
-        ? nomes.map((n, i) => `<span class="pedido-tag">${esc(n)} <b>(${alvos[i] ?? 0})</b></span>`).join('')
+        ? `<div class="pedidos-lista">${nomes.map((n, i) => `<span class="pedido-tag">${esc(n)} <b>(${alvos[i] ?? 0})</b></span>`).join('')}</div>`
         : '—';
 
     const dataEnvio = formatarData(r.data_envio);
     const dataVerif = r.data_ultima_verificacao ? formatarData(r.data_ultima_verificacao) : '—';
 
     tr.innerHTML = `
-        <td class="col-simples">${esc(r.numero_processo)}</td>
-        <td class="col-simples">${esc(r.numero_ip)}</td>
-        <td class="col-detalhe">${esc(r.vara)}</td>
-        <td class="col-detalhe">${esc(r.peticionante)}</td>
-        <td class="col-detalhe">${esc(r.crime)}</td>
-        <td class="col-detalhe">${esc(r.cidade)}</td>
-        <td class="col-detalhe pedidos-cell">${pedidosHTML}</td>
-        <td class="col-detalhe" style="text-align:center">${r.qtd_alvos_total}</td>
+        <td class="col-simples col-processo">${esc(r.numero_processo)}</td>
+        <td class="col-simples col-ip">${esc(r.numero_ip)}</td>
+        <td class="col-detalhe col-vara">${esc(r.vara)}</td>
+        <td class="col-detalhe col-peticionante">${esc(r.peticionante)}</td>
+        <td class="col-detalhe col-crime">${esc(r.crime)}</td>
+        <td class="col-detalhe col-cidade">${esc(r.cidade)}</td>
+        <td class="col-detalhe col-pedidos pedidos-cell">${pedidosHTML}</td>
+        <td class="col-detalhe col-alvos">${r.qtd_alvos_total}</td>
         <td class="col-simples col-obs">${r.observacoes ? esc(r.observacoes) : '<span style="color:#94a3b8">—</span>'}</td>
-        <td class="col-detalhe">${dataEnvio}</td>
-        <td class="col-detalhe">${dataVerif}</td>
-        <td class="col-simples">
+        <td class="col-detalhe col-data">${dataEnvio}</td>
+        <td class="col-detalhe col-data col-verif">${dataVerif}</td>
+        <td class="col-simples col-situacao">
           <span class="badge-status" style="background:${r.status_cor};color:#1e293b">
             ${esc(r.status)}
           </span>
         </td>
-        <td class="col-simples td-acoes">
+        <td class="col-simples col-acoes td-acoes">
             <div class="acoes-icons">
                 <button class="btn btn-sm btn-edit"   data-action="editar"  title="Editar" aria-label="Editar">
                     <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
