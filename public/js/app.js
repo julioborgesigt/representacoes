@@ -1,6 +1,7 @@
 // ── Estado global ────────────────────────────────────────────────────────────
 let dominios = {};
 let representacoesCache = [];
+let ultimaQueryFiltros = '';
 const ordenacao = {
     coluna:  'data_envio',
     tipo:    'date',
@@ -84,6 +85,22 @@ async function init() {
     document.getElementById('btnCancelarImport').addEventListener('click', fecharModalImport);
     document.getElementById('btnFecharImport').addEventListener('click', fecharModalImport);
     document.getElementById('btnConfirmarImport').addEventListener('click', confirmarImportacao);
+    document.getElementById('btnExportar').addEventListener('click', e => {
+        e.stopPropagation();
+        document.getElementById('menuCrime').classList.add('hidden');
+        const menu = document.getElementById('menuExportar');
+        const aberto = !menu.classList.toggle('hidden');
+        document.getElementById('btnExportar').setAttribute('aria-expanded', String(aberto));
+    });
+    document.getElementById('menuExportar').addEventListener('click', e => e.stopPropagation());
+    document.getElementById('btnExportarCSV').addEventListener('click', () => {
+        fecharMenuExportar();
+        exportarCSV();
+    });
+    document.getElementById('btnExportarPDF').addEventListener('click', () => {
+        fecharMenuExportar();
+        exportarPDF();
+    });
     document.getElementById('btnFiltrar').addEventListener('click', carregarRepresentacoes);
     document.getElementById('btnLimpar').addEventListener('click', limparFiltros);
     document.getElementById('fDataInicio').addEventListener('change', () => { atualizarIntervalo(); atualizarBtnLimpar(); });
@@ -98,10 +115,18 @@ async function init() {
     // Dropdown crime: abre/fecha
     document.getElementById('btnDropdownCrime').addEventListener('click', e => {
         e.stopPropagation();
+        fecharMenuExportar();
         document.getElementById('menuCrime').classList.toggle('hidden');
     });
     document.addEventListener('click', () => {
         document.getElementById('menuCrime').classList.add('hidden');
+        fecharMenuExportar();
+    });
+    document.addEventListener('keydown', e => {
+        if (e.key === 'Escape') {
+            document.getElementById('menuCrime').classList.add('hidden');
+            fecharMenuExportar();
+        }
     });
     document.getElementById('menuCrime').addEventListener('click', e => e.stopPropagation());
     document.getElementById('btnNovo').addEventListener('click', abrirModalNovo);
@@ -378,6 +403,10 @@ function compararRepresentacoes(a, b) {
     return Number(b.id) - Number(a.id);
 }
 
+function obterRepresentacoesOrdenadas() {
+    return [...representacoesCache].sort(compararRepresentacoes);
+}
+
 function renderizarTabela() {
     const tbody    = document.getElementById('tbodyRep');
     const msgVazia = document.getElementById('msgVazia');
@@ -389,12 +418,18 @@ function renderizarTabela() {
     }
     msgVazia.classList.add('hidden');
 
-    const ordenada = [...representacoesCache].sort(compararRepresentacoes);
-    ordenada.forEach(r => tbody.appendChild(criarLinha(r)));
+    obterRepresentacoesOrdenadas().forEach(r => tbody.appendChild(criarLinha(r)));
 }
 
-// ── Tabela ────────────────────────────────────────────────────────────────────
-async function carregarRepresentacoes() {
+// ── Exportação (CSV e PDF) ────────────────────────────────────────────────────
+function fecharMenuExportar() {
+    const menu = document.getElementById('menuExportar');
+    const btn  = document.getElementById('btnExportar');
+    if (menu) menu.classList.add('hidden');
+    if (btn)  btn.setAttribute('aria-expanded', 'false');
+}
+
+function construirParamsFiltros() {
     const params = new URLSearchParams();
 
     // Intervalo de datas tem prioridade sobre ano/mês
@@ -416,8 +451,336 @@ async function carregarRepresentacoes() {
     document.querySelectorAll('.crime-check:checked')
         .forEach(cb => params.append('crime_id', cb.value));
 
+    return params;
+}
+
+async function obterDadosParaExportar() {
+    if (construirParamsFiltros().toString() !== ultimaQueryFiltros) {
+        await carregarRepresentacoes();
+    }
+    return obterRepresentacoesOrdenadas();
+}
+
+function formatarPedidosTexto(r, separador = ' | ') {
+    const nomes = r.pedidos_nomes ? r.pedidos_nomes.split('||') : [];
+    const alvos = r.pedidos_alvos ? r.pedidos_alvos.split(',')  : [];
+    if (!nomes.length) return '';
+    return nomes.map((n, i) => `${n} (${alvos[i] ?? 0})`).join(separador);
+}
+
+function textoOpcaoSelecionada(selectId) {
+    const el = document.getElementById(selectId);
+    if (!el || !el.value) return '';
+    return el.options[el.selectedIndex]?.textContent?.trim() || '';
+}
+
+function descreverFiltrosAtivos() {
+    const partes = [];
+    const dataInicio = document.getElementById('fDataInicio').value;
+    const dataFim    = document.getElementById('fDataFim').value;
+
+    if (dataInicio && dataFim) {
+        partes.push(`Período: ${formatarData(dataInicio)} a ${formatarData(dataFim)}`);
+    } else if (dataInicio) {
+        partes.push(`Período: a partir de ${formatarData(dataInicio)}`);
+    } else if (dataFim) {
+        partes.push(`Período: até ${formatarData(dataFim)}`);
+    } else {
+        const ano = document.getElementById('fAno').value;
+        const mes = textoOpcaoSelecionada('fMes');
+        if (ano) partes.push(`Ano: ${ano}`);
+        if (mes && document.getElementById('fMes').value !== 'personalizado') {
+            partes.push(`Mês: ${mes}`);
+        }
+    }
+
+    const vara   = textoOpcaoSelecionada('fVara');
+    const cidade = textoOpcaoSelecionada('fCidade');
+    const status = textoOpcaoSelecionada('fStatus');
+    const crimes = Array.from(document.querySelectorAll('.crime-check:checked'))
+        .map(cb => cb.parentElement?.textContent?.trim())
+        .filter(Boolean);
+
+    if (vara)          partes.push(`Vara: ${vara}`);
+    if (crimes.length) partes.push(`Crime: ${crimes.join(', ')}`);
+    if (cidade)        partes.push(`Cidade: ${cidade}`);
+    if (status)        partes.push(`Situação: ${status}`);
+
+    return partes.length ? partes.join(' | ') : 'Todos os registros';
+}
+
+function descreverOrdenacaoAtiva() {
+    const rotulos = {
+        numero_processo:         'Processo',
+        numero_ip:               'IP',
+        vara:                    'Vara',
+        peticionante:            'Peticionante',
+        crime:                   'Crime',
+        cidade:                  'Cidade',
+        pedidos_nomes:           'Pedidos',
+        qtd_alvos_total:         'Alvos (Total)',
+        observacoes:             'Observações',
+        data_envio:              'Envio',
+        data_ultima_verificacao: 'Ult. Verificação',
+        status:                  'Situação',
+    };
+    const nome = rotulos[ordenacao.coluna] || 'Envio';
+    const dir  = ordenacao.direcao === 'asc' ? 'crescente' : 'decrescente';
+    return `${nome} (${dir})`;
+}
+
+function nomeArquivoExportacao(extensao) {
+    const hoje = new Date();
+    const data = [
+        hoje.getFullYear(),
+        String(hoje.getMonth() + 1).padStart(2, '0'),
+        String(hoje.getDate()).padStart(2, '0'),
+    ].join('-');
+    return `representacoes_${data}.${extensao}`;
+}
+
+function escaparCelulaCSV(valor) {
+    const str = String(valor ?? '');
+    if (/[;"\r\n]/.test(str)) {
+        return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+}
+
+function hexParaRgb(hex) {
+    if (typeof hex !== 'string') return null;
+    const m = hex.trim().match(/^#?([0-9a-f]{6})$/i);
+    if (!m) return null;
+    const n = parseInt(m[1], 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+async function exportarCSV() {
+    try {
+        const dados = await obterDadosParaExportar();
+        if (!dados.length) {
+            mostrarToast('Nenhum registro para exportar com os filtros selecionados.');
+            return;
+        }
+
+        const cabecalho = [
+            'Processo',
+            'IP',
+            'Vara',
+            'Peticionante',
+            'Crime',
+            'Cidade',
+            'Pedidos',
+            'Alvos (Total)',
+            'Observações',
+            'Envio',
+            'Ult. Verificação',
+            'Situação',
+        ];
+
+        const linhas = dados.map(r => [
+            r.numero_processo || '',
+            r.numero_ip || '',
+            r.vara || '',
+            r.peticionante || '',
+            r.crime || '',
+            r.cidade || '',
+            formatarPedidosTexto(r, ' | '),
+            r.qtd_alvos_total ?? 0,
+            r.observacoes || '',
+            r.data_envio ? formatarData(r.data_envio) : '',
+            r.data_ultima_verificacao ? formatarData(r.data_ultima_verificacao) : '',
+            r.status || '',
+        ]);
+
+        const conteudo = '\uFEFF' + [cabecalho, ...linhas]
+            .map(cols => cols.map(escaparCelulaCSV).join(';'))
+            .join('\r\n');
+
+        const blob = new Blob([conteudo], { type: 'text/csv;charset=utf-8;' });
+        const url  = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href     = url;
+        link.download = nomeArquivoExportacao('csv');
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+        mostrarToast(`CSV exportado com ${dados.length} registro${dados.length !== 1 ? 's' : ''}.`);
+    } catch (err) {
+        console.error('[exportarCSV]', err);
+        mostrarToast('Erro ao exportar CSV.');
+    }
+}
+
+async function exportarPDF() {
+    try {
+        const dados = await obterDadosParaExportar();
+        if (!dados.length) {
+            mostrarToast('Nenhum registro para exportar com os filtros selecionados.');
+            return;
+        }
+
+        const jsPDF = window.jspdf?.jsPDF;
+        if (!jsPDF) {
+            mostrarToast('Biblioteca de PDF não carregada. Recarregue a página e tente novamente.');
+            return;
+        }
+
+        const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+        const margemX   = 10;
+        const pageWidth = doc.internal.pageSize.getWidth();
+        const agora     = new Date();
+        const geradoEm  = `${agora.toLocaleDateString('pt-BR')} às ${agora.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
+
+        // Cabeçalho do relatório
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(14);
+        doc.setTextColor(30, 64, 175);
+        doc.text('Representações Policiais', margemX, 13);
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8);
+        doc.setTextColor(100, 116, 139);
+        doc.text(`Gerado em ${geradoEm}`, pageWidth - margemX, 13, { align: 'right' });
+
+        const textoFiltros  = `Filtros: ${descreverFiltrosAtivos()}`;
+        const linhasFiltros = doc.splitTextToSize(textoFiltros, pageWidth - margemX * 2);
+        doc.setFontSize(8.5);
+        doc.setTextColor(30, 41, 59);
+        doc.text(linhasFiltros, margemX, 19);
+
+        const totalAlvos = dados.reduce((acc, r) => acc + (Number(r.qtd_alvos_total) || 0), 0);
+        const yResumo    = 19 + linhasFiltros.length * 4 + 1;
+        doc.setFontSize(8);
+        doc.setTextColor(71, 85, 105);
+        doc.text(
+            `Total de registros: ${dados.length}  |  Total de alvos: ${totalAlvos}  |  Ordenação: ${descreverOrdenacaoAtiva()}`,
+            margemX,
+            yResumo
+        );
+
+        doc.setDrawColor(226, 232, 240);
+        doc.setLineWidth(0.3);
+        doc.line(margemX, yResumo + 2.5, pageWidth - margemX, yResumo + 2.5);
+
+        const body = dados.map(r => [
+            r.numero_processo || '-',
+            r.numero_ip || '-',
+            r.vara || '-',
+            r.peticionante || '-',
+            r.crime || '-',
+            r.cidade || '-',
+            formatarPedidosTexto(r, '\n') || '-',
+            String(r.qtd_alvos_total ?? 0),
+            r.observacoes || '-',
+            r.data_envio ? formatarData(r.data_envio) : '-',
+            r.data_ultima_verificacao ? formatarData(r.data_ultima_verificacao) : '-',
+            r.status || '-',
+        ]);
+
+        const opcoesTabela = {
+            startY: yResumo + 5,
+            margin: { left: margemX, right: margemX, top: 12, bottom: 12 },
+            head: [[
+                'Processo',
+                'IP',
+                'Vara',
+                'Peticionante',
+                'Crime',
+                'Cidade',
+                'Pedidos',
+                'Alvos',
+                'Observações',
+                'Envio',
+                'Ult. Verif.',
+                'Situação',
+            ]],
+            body,
+            showHead: 'everyPage',
+            theme: 'grid',
+            styles: {
+                font: 'helvetica',
+                fontSize: 7,
+                cellPadding: 1.7,
+                textColor: [30, 41, 59],
+                lineColor: [226, 232, 240],
+                lineWidth: 0.2,
+                valign: 'middle',
+                overflow: 'linebreak',
+            },
+            headStyles: {
+                fillColor: [30, 64, 175],
+                textColor: [255, 255, 255],
+                fontStyle: 'bold',
+                fontSize: 7.2,
+                halign: 'left',
+            },
+            alternateRowStyles: {
+                fillColor: [248, 250, 252],
+            },
+            columnStyles: {
+                0:  { cellWidth: 36 },
+                1:  { cellWidth: 21 },
+                2:  { cellWidth: 15 },
+                3:  { cellWidth: 20 },
+                4:  { cellWidth: 34 },
+                5:  { cellWidth: 15 },
+                6:  { cellWidth: 42 },
+                7:  { cellWidth: 11, halign: 'center' },
+                8:  { cellWidth: 29 },
+                9:  { cellWidth: 16, halign: 'center' },
+                10: { cellWidth: 16, halign: 'center' },
+                11: { cellWidth: 22, halign: 'center', fontStyle: 'bold' },
+            },
+            didParseCell(hookData) {
+                if (hookData.section === 'body' && hookData.column.index === 11) {
+                    const reg = dados[hookData.row.index];
+                    const rgb = hexParaRgb(reg?.status_cor);
+                    if (rgb) {
+                        hookData.cell.styles.fillColor = rgb;
+                        hookData.cell.styles.textColor = [30, 41, 59];
+                    }
+                }
+            },
+        };
+
+        if (typeof doc.autoTable === 'function') {
+            doc.autoTable(opcoesTabela);
+        } else if (typeof window.autoTable === 'function') {
+            window.autoTable(doc, opcoesTabela);
+        } else {
+            throw new Error('Plugin jsPDF-AutoTable não disponível.');
+        }
+
+        // Rodapé com numeração de páginas
+        const totalPaginas = doc.getNumberOfPages();
+        const pageHeight   = doc.internal.pageSize.getHeight();
+        for (let i = 1; i <= totalPaginas; i++) {
+            doc.setPage(i);
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(7.5);
+            doc.setTextColor(100, 116, 139);
+            doc.text('Sistema de Gerenciamento de Representações Policiais', margemX, pageHeight - 6);
+            doc.text(`Página ${i} de ${totalPaginas}`, pageWidth - margemX, pageHeight - 6, { align: 'right' });
+        }
+
+        doc.save(nomeArquivoExportacao('pdf'));
+        mostrarToast(`PDF exportado com ${dados.length} registro${dados.length !== 1 ? 's' : ''}.`);
+    } catch (err) {
+        console.error('[exportarPDF]', err);
+        mostrarToast('Erro ao exportar PDF.');
+    }
+}
+
+// ── Tabela ────────────────────────────────────────────────────────────────────
+async function carregarRepresentacoes() {
+    const params = construirParamsFiltros();
+
     const resp = await fetch(`/api/representacoes?${params}`);
     representacoesCache = await resp.json();
+    ultimaQueryFiltros  = params.toString();
 
     salvarFiltros();
     atualizarBtnLimpar();
