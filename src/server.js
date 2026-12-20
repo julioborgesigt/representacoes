@@ -31,6 +31,8 @@ app.use(session({
 
 // ── Arquivos estáticos ───────────────────────────────────────────────────────
 app.use('/static', express.static(join(__dirname, '..', 'public')));
+app.use('/static/vendor/jspdf', express.static(join(__dirname, '..', 'node_modules', 'jspdf', 'dist')));
+app.use('/static/vendor/jspdf-autotable', express.static(join(__dirname, '..', 'node_modules', 'jspdf-autotable', 'dist')));
 
 // ── Rotas de autenticação ────────────────────────────────────────────────────
 app.use(authRouter);
